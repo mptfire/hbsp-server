@@ -1,0 +1,59 @@
+# HBSP server deployment (contract REV 2.1 — hardened)
+# Secrets come from the environment at runtime — never bake them into this file.
+services:
+  app:
+    build: .
+    image: hbsp-server:latest
+    user: "1000:1000" # node — /data volume must be writable by UID 1000 (SQLite WAL)
+    ports:
+      - "127.0.0.1:8088:8088"
+    env_file:
+      - .env
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    volumes:
+      - hbsp-data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          pids: 256
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8088/.well-known/hbsp.json').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7.4-alpine
+    user: "999:1000"
+    command: ["redis-server", "--save", "", "--appendonly", "no"] # ephemeral by design
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /data:size=64m,noexec,nosuid,nodev,uid=999,gid=1000
+
+  # Optional local S3 for integration testing:
+  #   docker compose --profile dev up
+  minio:
+    image: minio/minio:RELEASE.2025-02-18T16-25-55Z
+    profiles: ["dev"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-hbsp}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD for dev profile}
+    volumes:
+      - minio-data:/data
+
+volumes:
+  hbsp-data:
+  minio-data:
